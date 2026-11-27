@@ -4184,6 +4184,11 @@ async function gerarExcelConferentes() {
     shift=Math.max(0,Math.round(b.left+b.width/2-baseCenter));
     row.style.setProperty('--title-shift',shift+'px');
   }
+  if(window.ResizeObserver){
+    var _t=document.querySelector('.topbar'), _p=document.querySelector('.hdr-title-panel');
+    var ro=new ResizeObserver(function(){centralizarTitulo();});
+    if(_t) ro.observe(_t); if(_p) ro.observe(_p);
+  }
   window.addEventListener('load',centralizarTitulo);
   window.addEventListener('resize',centralizarTitulo);
   if(document.fonts&&document.fonts.ready) document.fonts.ready.then(centralizarTitulo);
