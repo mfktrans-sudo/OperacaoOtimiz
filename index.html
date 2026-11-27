@@ -1367,7 +1367,9 @@ function iniciarSincronizacaoFirestore() {
     const cfg = snap.data();
     if (!cfg) { atualizarStatusSenha(); return; }
     if (Array.isArray(cfg.motoristas)) { motoristas = cfg.motoristas; renderMotoristas(); }
-    if (Array.isArray(cfg.docasDisponiveis) && cfg.docasDisponiveis.length) { docasDisponiveis = cfg.docasDisponiveis; renderDocasDisp(); }
+    if (Array.isArray(cfg.docasPreset) && cfg.docasPreset.length) { DOCAS_PRESET.splice(0, DOCAS_PRESET.length, ...cfg.docasPreset); }
+    if (Array.isArray(cfg.docasDisponiveis) && cfg.docasDisponiveis.length) { docasDisponiveis = cfg.docasDisponiveis; docasDisponiveis.forEach(d => { if (!DOCAS_PRESET.includes(d)) DOCAS_PRESET.push(d); }); renderDocasDisp(); }
+    else if (Array.isArray(cfg.docasPreset) && cfg.docasPreset.length) { renderDocasDisp(); }
     _senhaCache = cfg.senha || null;
     _senhaDicaCache = cfg.senhaDica || '';
     atualizarStatusSenha();
@@ -1534,6 +1536,31 @@ function addDocaDisp() {
   toast(`✅ Doca ${val} adicionada`, 'ok');
 }
 
+function _docaUsadaPorFixo(num) { return (motoristas || []).some(m => String(m.doca) === String(num)); }
+
+function editarDocaPreset(num) {
+  const novo = (prompt(`Editar doca ${num}\n\nInforme o novo número da doca:`, num) || '').trim();
+  if (!novo || novo === num) return;
+  if (DOCAS_PRESET.includes(novo)) { toast('⚠️ Já existe uma doca com esse número', 'err'); return; }
+  if (_docaUsadaPorFixo(num) && !confirm(`⚠️ A doca ${num} está vinculada a um motorista fixo.\n\nO cadastro do motorista NÃO será alterado. Deseja renomear mesmo assim?`)) return;
+  const i = DOCAS_PRESET.indexOf(num);
+  if (i >= 0) DOCAS_PRESET[i] = novo;
+  docasDisponiveis = docasDisponiveis.map(d => d === num ? novo : d);
+  saveDocas(); renderDocasDisp();
+  toast(`✅ Doca ${num} alterada para ${novo}`, 'ok');
+}
+
+function excluirDocaPreset(num) {
+  let msg = `Excluir a doca ${num} da lista de docas?`;
+  if (_docaUsadaPorFixo(num)) msg += `\n\n⚠️ Ela está vinculada a um motorista fixo (o cadastro do motorista não será alterado).`;
+  if (!confirm(msg)) return;
+  const i = DOCAS_PRESET.indexOf(num);
+  if (i >= 0) DOCAS_PRESET.splice(i, 1);
+  docasDisponiveis = docasDisponiveis.filter(d => d !== num);
+  saveDocas(); renderDocasDisp();
+  toast(`🗑️ Doca ${num} excluída`, 'ok');
+}
+
 function toggleDocaPreset(num) {
   if (docasDisponiveis.includes(num)) docasDisponiveis = docasDisponiveis.filter(d => d !== num);
   else docasDisponiveis.push(num);
@@ -1542,7 +1569,7 @@ function toggleDocaPreset(num) {
 function selecionarTodasDocas() { docasDisponiveis = [...DOCAS_PRESET]; saveDocas(); renderDocasDisp(); }
 function deselecionarTodasDocas() { docasDisponiveis = []; saveDocas(); renderDocasDisp(); }
 function saveDocas() {
-  db.collection('logix').doc('config').set({ docasDisponiveis }, { merge: true })
+  db.collection('logix').doc('config').set({ docasDisponiveis, docasPreset: [...DOCAS_PRESET] }, { merge: true })
     .catch(err => { console.error('Erro ao sincronizar docas:', err); toast('⚠️ Falha ao sincronizar docas', 'err'); });
 }
 
@@ -1555,6 +1582,8 @@ function renderDocasDisp() {
     return `<div onclick="toggleDocaPreset('${num}')" style="display:inline-flex;align-items:center;gap:7px;background:${ativo?'rgba(99,102,241,.18)':'var(--surface2)'};border:1.5px solid ${ativo?'var(--accent)':'var(--border2)'};border-radius:8px;padding:7px 14px;cursor:pointer;font-family:var(--mono);font-size:13px;font-weight:700;color:${ativo?'var(--accent)':'var(--text2)'};transition:all .15s;user-select:none;">
       <span style="width:14px;height:14px;border-radius:4px;border:1.5px solid ${ativo?'var(--accent)':'var(--border2)'};background:${ativo?'var(--accent)':'transparent'};display:inline-flex;align-items:center;justify-content:center;font-size:9px;color:#000;flex-shrink:0;">${ativo?'✓':''}</span>
       ${num}
+      <span title="Editar doca" onclick="event.stopPropagation();editarDocaPreset('${num}')" style="margin-left:2px;cursor:pointer;font-size:12px;opacity:.75;">✏️</span>
+      <span title="Excluir doca" onclick="event.stopPropagation();excluirDocaPreset('${num}')" style="cursor:pointer;font-size:12px;opacity:.75;">🗑️</span>
     </div>`;
   }).join('');
   if (countEl) {
