@@ -313,7 +313,7 @@ tr.erro-row td { background: rgba(255,61,90,.06) !important; }
 .hdr-gear-spin{ transform-origin:50px 50px; animation:hdrSpin 18s linear infinite; }
 @keyframes hdrSpin{ to{ transform:rotate(360deg); } }
 
-.hdr-title-row{ grid-column:2; grid-row:1; align-self:start; margin-top:14px; height:56px; display:flex; align-items:center; gap:clamp(8px,1vw,18px); min-width:0; }
+.hdr-title-row{ grid-column:2; grid-row:1; align-self:start; margin-top:14px; height:56px; display:flex; align-items:center; gap:clamp(8px,1vw,18px); min-width:0; transform:translateX(var(--title-shift,0px)); }
 .hdr-vline{ width:2px; height:46px; flex-shrink:0; background:linear-gradient(180deg,transparent,#38bdf8 25%,#7fdcff 50%,#38bdf8 75%,transparent); filter:drop-shadow(0 0 5px #22d3ee); }
 .hdr-title-panel{ position:relative; display:flex; align-items:center; gap:clamp(8px,1vw,18px); min-width:0;
   padding:4px clamp(14px,1.5vw,28px) 4px clamp(16px,1.8vw,32px); border-radius:14px;
@@ -4169,6 +4169,26 @@ async function gerarExcelConferentes() {
   window.addEventListener('resize',aj);
   document.addEventListener('DOMContentLoaded',function(){aj();setTimeout(aj,300);setTimeout(aj,1500);});
   if(window.ResizeObserver){document.addEventListener('DOMContentLoaded',function(){var t=document.querySelector('.topbar'); if(t) new ResizeObserver(aj).observe(t);});}
+})();
+</script>
+<script>
+/* Centraliza o título "Central de Otimização de Docas" no eixo central do cabeçalho (mesmo eixo da pílula do crédito) */
+(function(){
+  var shift=0;
+  function centralizarTitulo(){
+    var bar=document.querySelector('.topbar'), row=document.querySelector('.hdr-title-row'), panel=document.querySelector('.hdr-title-panel');
+    if(!bar||!row||!panel) return;
+    if(window.innerWidth<=1040){ shift=0; row.style.removeProperty('--title-shift'); return; }
+    var b=bar.getBoundingClientRect(), p=panel.getBoundingClientRect();
+    var baseCenter=p.left+p.width/2-shift;
+    shift=Math.max(0,Math.round(b.left+b.width/2-baseCenter));
+    row.style.setProperty('--title-shift',shift+'px');
+  }
+  window.addEventListener('load',centralizarTitulo);
+  window.addEventListener('resize',centralizarTitulo);
+  if(document.fonts&&document.fonts.ready) document.fonts.ready.then(centralizarTitulo);
+  document.addEventListener('DOMContentLoaded',centralizarTitulo);
+  setTimeout(centralizarTitulo,300);
 })();
 </script>
 </body>
