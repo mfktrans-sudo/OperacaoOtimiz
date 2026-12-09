@@ -2684,19 +2684,42 @@ function processTSFile(file) {
         i += consumidas;
       }
 
-      // Rede de segurança: se o TS trouxer a 3ª entrega como um bloco separado de loja única
-      // para o MESMO motorista de uma rota já com 2 lojas, anexa como entrega extra dessa rota.
-      for (let a = 0; a < grupos.length; a++) {
-        const ga = grupos[a];
-        if (!ga.loja1 || !ga.loja2 || !ga.motorista) continue;
-        for (let b = grupos.length - 1; b > a; b--) {
-          const gb = grupos[b];
-          if (gb.loja2 || !gb.loja1 || !gb.motorista || gb.motorista !== ga.motorista) continue;
-          ga.extras = ga.extras || [];
-          ga.extras.push(gb.loja1);
-          grupos.splice(b, 1);
-        }
-      }
+      // Rede de segurança por MOTORISTA: se algum motorista (aba MOTORISTAS) tiver mais de 2 lojas
+      // e a leitura por pares não tiver juntado todas na mesma rota, reagrupa as lojas desse
+      // motorista numa única rota (1ª, 2ª, 3ª... entrega), mantendo a ordem em que aparecem no TS.
+      // Só entra em ação em dias com 3+ entregas para um mesmo motorista; nos demais nada muda.
+      (function reagruparPorMotorista() {
+        const motDe = l => { const k = l ? String(l).trim().toUpperCase() : ''; return (k && motorMap[k]) ? motorMap[k].motorista : null; };
+        const lojasDe = g => entregasDoGrupo(g).filter(Boolean);
+        const contagem = {};
+        grupos.forEach(g => lojasDe(g).forEach(l => { const m = motDe(l); if (m) contagem[m] = (contagem[m] || 0) + 1; }));
+        const multi = Object.keys(contagem).filter(m => contagem[m] > 2);
+        if (!multi.length) return;
+        const jaOk = multi.every(m => grupos.some(g => lojasDe(g).length === contagem[m] && lojasDe(g).every(l => motDe(l) === m)));
+        if (jaOk) return;
+        const mk = (base, lista) => ({
+          truck: base.truck, loja1: lista[0], loja2: lista[1] || null, extras: lista.slice(2),
+          motorista: base.motorista, placa: base.placa, rg: base.rg, cpf: base.cpf
+        });
+        const novos = [], porMot = {};
+        grupos.forEach(g => {
+          const sobra = [];
+          lojasDe(g).forEach(l => {
+            const m = motDe(l);
+            if (m && multi.includes(m)) {
+              if (!porMot[m]) {
+                const info = motorMap[String(l).trim().toUpperCase()] || {};
+                porMot[m] = { base: { truck: g.truck, motorista: m, placa: info.placa || '', rg: info.rg || '', cpf: info.cpf || '' }, lista: [] };
+                novos.push(porMot[m]); // mantém a posição da 1ª aparição
+              }
+              porMot[m].lista.push(l);
+            } else sobra.push(l);
+          });
+          if (sobra.length) novos.push({ base: g, lista: sobra });
+        });
+        grupos.length = 0;
+        novos.forEach(n => grupos.push(mk(n.base, n.lista)));
+      })();
 
       const gruposValidos = grupos.filter(g => g.loja1);
       tsData = { grupos: gruposValidos, fileName: file.name, sheetName };
@@ -4151,7 +4174,11 @@ async function gerarExcelConferentes() {
   let allRows = [];
   numerosDocas.forEach(num => { const d = docaMap[num]; if (d) d.rows.forEach(r => allRows.push(r)); });
   allRows.sort((a, b) => parseFloat(a['SEQ.']||0) - parseFloat(b['SEQ.']||0));
-  const grupos = tsData.grupos.filter(g => g.loja1 && g.loja2);
+  // Rotas com 3ª (4ª...) entrega vão para o TOPO do quadro da direita; as demais mantêm a ordem original.
+  const grupos = tsData.grupos.filter(g => g.loja1 && g.loja2)
+    .map((g, ix) => ({ g, ix }))
+    .sort((x, y) => ((y.g.extras||[]).length - (x.g.extras||[]).length) || (x.ix - y.ix))
+    .map(o => o.g);
   const totalRows = Math.max(allRows.length, grupos.length);
   const maxEntX = maxEntregasTS(grupos);      // 2 = layout padrão; 3+ = cria colunas extras (3ª, 4ª entrega...)
   const nExtraX = maxEntX - 2;
@@ -4174,7 +4201,6 @@ async function gerarExcelConferentes() {
   const bdr  = { top:thin(), bottom:thin(), left:thin(), right:thin() };
   const bdrG = { top:thin('70AD47'), bottom:thin('70AD47'), left:thin('70AD47'), right:thin('70AD47') };
   const bdrB = { top:thin('4472C4'), bottom:thin('4472C4'), left:thin('4472C4'), right:thin('4472C4') };
-  const bdrO = { top:thin('ED7D31'), bottom:thin('ED7D31'), left:thin('ED7D31'), right:thin('ED7D31') };
 
   ws.columns = [
     {width:6},{width:14},{width:24},{width:14},{width:10},{width:22},{width:8},
@@ -4200,7 +4226,7 @@ async function gerarExcelConferentes() {
     ['SEQ',`${n+3}ª ENTREGA`].forEach((h,k) => {
       const cell = headerRow.getCell(13 + n*2 + k);
       cell.value = h; cell.font = {bold:true,name:'Arial',size:10}; cell.fill = grayFill;
-      cell.alignment = {horizontal:'center',vertical:'middle'}; cell.border = bdrO;
+      cell.alignment = {horizontal:'center',vertical:'middle'}; cell.border = bdrB;
     });
   }
   headerRow.height = 18;
@@ -4260,11 +4286,11 @@ async function gerarExcelConferentes() {
         if (!lx) continue; // rota sem essa entrega: deixa em branco, sem bordas
         const sx = obterSeqPorLoja(lx);
         const cs = row.getCell(13 + n*2);
-        cs.value = sx?parseFloat(sx):''; cs.font = {bold:true,name:'Arial',size:10,color:{argb:'FFC55A11'}};
-        cs.fill = fill; cs.alignment = {horizontal:'center',vertical:'middle'}; cs.border = bdrO;
+        cs.value = sx?parseFloat(sx):''; cs.font = {bold:true,name:'Arial',size:10,color:{argb:'FF1F3864'}};
+        cs.fill = fill; cs.alignment = {horizontal:'center',vertical:'middle'}; cs.border = bdrB;
         const cl = row.getCell(14 + n*2);
         cl.value = lx; cl.font = {bold:true,name:'Arial',size:10};
-        cl.fill = fill; cl.alignment = {horizontal:'left',vertical:'middle'}; cl.border = bdrO;
+        cl.fill = fill; cl.alignment = {horizontal:'left',vertical:'middle'}; cl.border = bdrB;
       }
     } else {
       // Sem grupo nesta linha — não desenha bordas nem preenche o quadro menor além do último registro
