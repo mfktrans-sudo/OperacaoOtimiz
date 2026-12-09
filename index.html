@@ -2421,6 +2421,50 @@ function calcularMultiplasEntregas() {
 }
 
 // Lista de lojas de uma rota do TS: 1ª, 2ª e, se houver, 3ª, 4ª... entregas
+
+// Reagrupa as rotas do TS pelo MOTORISTA real de cada loja (Lista de Cargas).
+// Corrige TS restaurado do Firestore/histórico que foi lido em pares (1ª/2ª) e por isso
+// misturou lojas de motoristas diferentes (ex.: G.PLAZA com IBIRAPU) e perdeu a 3ª entrega.
+// Idempotente: se as rotas já estão corretas, não altera nada.
+function normalizarGruposTS() {
+  try {
+    if (!tsData || !Array.isArray(tsData.grupos) || !tsData.grupos.length) return;
+    const key = l => String(l || '').trim().toUpperCase();
+    const motDeLoja = {}, infoDeLoja = {};
+    const fontes = [];
+    if (Array.isArray(rawData)) fontes.push(...rawData);
+    if (optResult && optResult.docaMap) Object.values(optResult.docaMap).forEach(d => d && d.rows && fontes.push(...d.rows));
+    fontes.forEach(r => {
+      const l = key(r['LOJA']), m = String(r['MOTORISTA'] || '').trim().toUpperCase();
+      if (l && m && !motDeLoja[l]) { motDeLoja[l] = m; infoDeLoja[l] = { motorista: String(r['MOTORISTA']).trim(), placa: r['PLACA'] || '', rg: r['RG'] || '', cpf: r['CPF'] || '' }; }
+    });
+    if (!Object.keys(motDeLoja).length) return;
+
+    const buckets = [], porChave = {};
+    tsData.grupos.forEach((g, gi) => {
+      entregasDoGrupo(g).filter(Boolean).forEach(l => {
+        const m = motDeLoja[key(l)];
+        const k = m ? 'M:' + m : 'G:' + gi;
+        if (!porChave[k]) { porChave[k] = { base: g, lojas: [], mot: m, loja0: l }; buckets.push(porChave[k]); }
+        porChave[k].lojas.push(l);
+      });
+    });
+    const novos = buckets.map(b => {
+      const inf = (b.mot && infoDeLoja[key(b.loja0)]) || {};
+      return {
+        truck: b.base.truck, loja1: b.lojas[0], loja2: b.lojas[1] || null, extras: b.lojas.slice(2),
+        motorista: inf.motorista || b.base.motorista || null,
+        placa: inf.placa || b.base.placa || '', rg: inf.rg || b.base.rg || '', cpf: inf.cpf || b.base.cpf || ''
+      };
+    });
+    const assinatura = gs => JSON.stringify(gs.map(g => entregasDoGrupo(g).filter(Boolean)));
+    if (assinatura(novos) === assinatura(tsData.grupos)) return;
+    tsData.grupos = novos;
+    tsPendingLocalSave = true;
+    agendarAutoSave();
+  } catch (e) { console.warn('normalizarGruposTS:', e); }
+}
+
 function entregasDoGrupo(g) {
   return [g.loja1, g.loja2, ...(Array.isArray(g.extras) ? g.extras : [])];
 }
@@ -2432,6 +2476,7 @@ function maxEntregasTS(grupos) {
 // Calcula múltiplas entregas usando os pares do arquivo TS
 // Cruza: tsData.grupos (loja1/loja2 por caminhão) com as linhas do optResult (que tem MOTORISTA)
 function calcularMultiplasEntregasTS() {
+  normalizarGruposTS();
   if (!tsData || !tsData.grupos) return {};
   const multiplos = {};
 
@@ -2824,6 +2869,7 @@ function avancarParaOtimizacao() {
 //  PAINEL SEQUÊNCIA DE ENTREGA (TS)
 // ══════════════════════════════════
 function renderSequenciaTS() {
+  normalizarGruposTS();
   const el = document.getElementById('painelSequenciaTS');
   if (!el) return;
   if (!tsData || !tsData.grupos || !tsData.grupos.length) { el.style.display = 'none'; return; }
@@ -2910,6 +2956,7 @@ function obterSeqPorLoja(loja) {
 }
 
 function gerarTextoSequenciaTS() {
+  normalizarGruposTS();
   if (!tsData || !tsData.grupos || !tsData.grupos.length) return '';
   const grupos = tsData.grupos.filter(g => g.loja1 && g.loja2);
   if (!grupos.length) return '';
@@ -4171,6 +4218,7 @@ function aplicarEstiloExcel(ws, data) {
 // arquivo final — por isso o Excel saía sem nenhuma borda/cor, mesmo o
 // código "tentando" aplicá-las. O ExcelJS grava esses estilos de verdade.
 async function gerarExcelConferentes() {
+  normalizarGruposTS();
   if (!optResult) { toast('⚠️ Otimização não realizada ainda', 'err'); return; }
   if (!tsData || !tsData.grupos || !tsData.grupos.length) { toast('⚠️ Carregue o arquivo TS primeiro', 'err'); return; }
 
