@@ -2628,7 +2628,11 @@ function processTSFile(file) {
         const seq1 = rowA[0];
         const loja1 = rowA[1] ? String(rowA[1]).trim() : null;
         const truck = rowA[7];
-        const loja2 = rowB && rowB[1] ? String(rowB[1]).trim() : null;
+        // Se a linha seguinte já tem nº de caminhão próprio (col 7), é OUTRO caminhão (1 entrega só):
+        // não pode ser 2ª entrega desta rota.
+        const rowBNovoCaminhao = !!(rowB && rowB[1] && rowB[7] !== null && rowB[7] !== undefined && rowB[7] !== '');
+        const loja2 = rowB && rowB[1] && !rowBNovoCaminhao ? String(rowB[1]).trim() : null;
+        if (rowBNovoCaminhao) consumidas = 1;
 
         if (loja1) {
           const loja1Up = loja1.toUpperCase();
