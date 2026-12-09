@@ -2420,6 +2420,15 @@ function calcularMultiplasEntregas() {
   return multiplos;
 }
 
+// Lista de lojas de uma rota do TS: 1ª, 2ª e, se houver, 3ª, 4ª... entregas
+function entregasDoGrupo(g) {
+  return [g.loja1, g.loja2, ...(Array.isArray(g.extras) ? g.extras : [])];
+}
+// Maior nº de entregas entre as rotas (mínimo 2 = layout padrão 1ª/2ª)
+function maxEntregasTS(grupos) {
+  return Math.max(2, ...grupos.map(g => entregasDoGrupo(g).filter(Boolean).length));
+}
+
 // Calcula múltiplas entregas usando os pares do arquivo TS
 // Cruza: tsData.grupos (loja1/loja2 por caminhão) com as linhas do optResult (que tem MOTORISTA)
 function calcularMultiplasEntregasTS() {
@@ -2428,7 +2437,7 @@ function calcularMultiplasEntregasTS() {
 
   tsData.grupos.forEach(grupo => {
     // Monta lista de lojas do grupo (1ª entrega, 2ª entrega, ...)
-    const lojas = [grupo.loja1, grupo.loja2].filter(Boolean);
+    const lojas = entregasDoGrupo(grupo).filter(Boolean);
     if (lojas.length < 2) return;
 
     // Busca linhas no optResult que correspondam às lojas deste grupo
@@ -2613,6 +2622,7 @@ function processTSFile(file) {
       while (i < raw.length) {
         const rowA = raw[i];
         const rowB = raw[i + 1];
+        let consumidas = 2; // linhas consumidas neste grupo (2 = par padrão; +1 por cada entrega extra)
         if (!rowA) { i += 2; continue; }
 
         const seq1 = rowA[0];
@@ -2628,6 +2638,22 @@ function processTSFile(file) {
             truck: truck || grupos.length + 1,
             loja1: loja1,
             loja2: loja2,
+            extras: (() => {
+              // 3ª, 4ª... entrega do mesmo caminhão: linhas seguintes com SEQ 3, 4...
+              // (sem nº de caminhão próprio, que só aparece na linha SEQ 1)
+              const ex = [];
+              if (!loja2) return ex;
+              let proxSeq = 3;
+              while (true) {
+                const rowX = raw[i + consumidas];
+                if (!rowX) break;
+                const lojaX = rowX[1] ? String(rowX[1]).trim() : null;
+                const temCaminhao = rowX[7] !== null && rowX[7] !== undefined && rowX[7] !== '';
+                if (!lojaX || temCaminhao || Number(rowX[0]) !== proxSeq) break;
+                ex.push(lojaX); consumidas++; proxSeq++;
+              }
+              return ex;
+            })(),
             motorista: motInfo.motorista || null,
             placa: motInfo.placa || '',
             rg: motInfo.rg || '',
@@ -2655,7 +2681,21 @@ function processTSFile(file) {
             });
           });
         }
-        i += 2;
+        i += consumidas;
+      }
+
+      // Rede de segurança: se o TS trouxer a 3ª entrega como um bloco separado de loja única
+      // para o MESMO motorista de uma rota já com 2 lojas, anexa como entrega extra dessa rota.
+      for (let a = 0; a < grupos.length; a++) {
+        const ga = grupos[a];
+        if (!ga.loja1 || !ga.loja2 || !ga.motorista) continue;
+        for (let b = grupos.length - 1; b > a; b--) {
+          const gb = grupos[b];
+          if (gb.loja2 || !gb.loja1 || !gb.motorista || gb.motorista !== ga.motorista) continue;
+          ga.extras = ga.extras || [];
+          ga.extras.push(gb.loja1);
+          grupos.splice(b, 1);
+        }
       }
 
       const gruposValidos = grupos.filter(g => g.loja1);
@@ -2686,14 +2726,18 @@ function processTSFile(file) {
       document.getElementById('tsPreviewMsg').textContent =
         `Arquivo "${file.name}" · aba ${sheetName} · ${gruposValidos.length} pares de entrega encontrados`;
 
+      const maxEntPrev = maxEntregasTS(gruposValidos);
+      let extraHdrPrev = '';
+      for (let n = 3; n <= maxEntPrev; n++) extraHdrPrev += `<th>${n}ª Entrega</th>`;
       let tHtml = `<table><thead><tr>
-        <th>Caminhão</th><th>1ª Entrega</th><th>2ª Entrega</th><th>Motorista</th><th>Placa</th>
+        <th>Caminhão</th><th>1ª Entrega</th><th>2ª Entrega</th>${extraHdrPrev}<th>Motorista</th><th>Placa</th>
       </tr></thead><tbody>`;
       gruposValidos.forEach(g => {
         tHtml += `<tr>
           <td><span class="badge bg-gray">${g.truck}</span></td>
           <td><span class="badge bg-green" style="font-size:9px;">1ª</span> <b>${g.loja1}</b></td>
           <td>${g.loja2 ? `<span class="badge bg-cyan" style="font-size:9px;">2ª</span> <b>${g.loja2}</b>` : '<span style="color:var(--text3)">—</span>'}</td>
+          ${(() => { let c = ''; for (let n = 3; n <= maxEntPrev; n++) { const l = (g.extras || [])[n - 3]; c += `<td>${l ? `<span class="badge bg-purple" style="font-size:9px;">${n}ª</span> <b>${l}</b>` : '<span style="color:var(--text3)">—</span>'}</td>`; } return c; })()}
           <td style="font-size:11px;">${g.motorista || '<span style="color:var(--text3)">—</span>'}</td>
           <td><span class="badge bg-gray" style="font-size:9px;">${g.placa || '—'}</span></td>
         </tr>`;
@@ -2761,6 +2805,7 @@ function renderSequenciaTS() {
   const grupos = tsData.grupos.filter(g => g.loja1 && g.loja2);
   if (!grupos.length) { el.style.display = 'none'; return; }
 
+  const maxEnt = maxEntregasTS(grupos);
   let linhas = '';
   grupos.forEach(g => {
     const seq1 = obterSeqPorLoja(g.loja1);
@@ -2771,9 +2816,24 @@ function renderSequenciaTS() {
       <td style="padding:4px 10px;border-bottom:1px solid rgba(37,44,63,.5);border-right:1px solid var(--border);font-family:var(--mono);font-size:11px;font-weight:800;color:var(--green);text-align:center;">${seq1||'—'}</td>
       <td style="padding:4px 10px;border-bottom:1px solid rgba(37,44,63,.5);border-right:2px solid var(--border2);font-weight:700;color:var(--text);font-size:11px;">${loja1}</td>
       <td style="padding:4px 10px;border-bottom:1px solid rgba(37,44,63,.5);border-right:1px solid var(--border);font-family:var(--mono);font-size:11px;font-weight:800;color:var(--accent);text-align:center;">${seq2||'—'}</td>
-      <td style="padding:4px 10px;border-bottom:1px solid rgba(37,44,63,.5);font-weight:700;color:var(--text);font-size:11px;">${loja2}</td>
+      <td style="padding:4px 10px;border-bottom:1px solid rgba(37,44,63,.5);font-weight:700;color:var(--text);font-size:11px;">${loja2}</td>${(() => {
+        let c = '';
+        for (let n = 3; n <= maxEnt; n++) {
+          const lx = (g.extras || [])[n - 3];
+          const sx = lx ? obterSeqPorLoja(lx) : '';
+          c += `<td style="padding:4px 10px;border-bottom:1px solid rgba(37,44,63,.5);border-left:2px solid var(--border2);border-right:1px solid var(--border);font-family:var(--mono);font-size:11px;font-weight:800;color:var(--orange);text-align:center;">${lx ? (sx||'—') : ''}</td>
+      <td style="padding:4px 10px;border-bottom:1px solid rgba(37,44,63,.5);font-weight:700;color:var(--text);font-size:11px;">${lx ? String(lx).trim() : ''}</td>`;
+        }
+        return c;
+      })()}
     </tr>`;
   });
+  let extraTh1 = '', extraTh2 = '';
+  for (let n = 3; n <= maxEnt; n++) {
+    extraTh1 += `<th colspan="2" style="background:rgba(255,152,0,.12);padding:6px 10px;text-align:center;font-family:var(--cond);font-size:13px;color:var(--orange);letter-spacing:.1em;border-bottom:2px solid rgba(255,152,0,.3);border-left:2px solid var(--border2);">${n} &nbsp; ENTREGA</th>`;
+    extraTh2 += `<th style="background:var(--surface2);padding:5px 10px;text-align:center;font-family:var(--mono);font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:.12em;border-bottom:1px solid var(--border);border-left:2px solid var(--border2);border-right:1px solid var(--border);width:52px;">SEQ</th>
+            <th style="background:var(--surface2);padding:5px 10px;text-align:left;font-family:var(--mono);font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:.12em;border-bottom:1px solid var(--border);">LOJA</th>`;
+  }
 
   el.innerHTML = `
     <div class="card-head" style="margin-bottom:8px;">
@@ -2789,13 +2849,13 @@ function renderSequenciaTS() {
         <thead>
           <tr>
             <th colspan="2" style="background:rgba(0,230,118,.12);padding:6px 10px;text-align:center;font-family:var(--cond);font-size:13px;color:var(--green);letter-spacing:.1em;border-bottom:2px solid rgba(0,230,118,.3);border-right:2px solid var(--border2);">1 &nbsp; ENTREGA</th>
-            <th colspan="2" style="background:rgba(99,102,241,.12);padding:6px 10px;text-align:center;font-family:var(--cond);font-size:13px;color:var(--accent);letter-spacing:.1em;border-bottom:2px solid rgba(99,102,241,.3);">2 &nbsp; ENTREGA</th>
+            <th colspan="2" style="background:rgba(99,102,241,.12);padding:6px 10px;text-align:center;font-family:var(--cond);font-size:13px;color:var(--accent);letter-spacing:.1em;border-bottom:2px solid rgba(99,102,241,.3);">2 &nbsp; ENTREGA</th>${extraTh1}
           </tr>
           <tr>
             <th style="background:var(--surface2);padding:5px 10px;text-align:center;font-family:var(--mono);font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:.12em;border-bottom:1px solid var(--border);border-right:1px solid var(--border);width:52px;">SEQ</th>
             <th style="background:var(--surface2);padding:5px 10px;text-align:left;font-family:var(--mono);font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:.12em;border-bottom:1px solid var(--border);border-right:2px solid var(--border2);">LOJA</th>
             <th style="background:var(--surface2);padding:5px 10px;text-align:center;font-family:var(--mono);font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:.12em;border-bottom:1px solid var(--border);border-right:1px solid var(--border);width:52px;">SEQ</th>
-            <th style="background:var(--surface2);padding:5px 10px;text-align:left;font-family:var(--mono);font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:.12em;border-bottom:1px solid var(--border);">LOJA</th>
+            <th style="background:var(--surface2);padding:5px 10px;text-align:left;font-family:var(--mono);font-size:9px;color:var(--text3);text-transform:uppercase;letter-spacing:.12em;border-bottom:1px solid var(--border);">LOJA</th>${extraTh2}
           </tr>
         </thead>
         <tbody>${linhas}</tbody>
@@ -2827,20 +2887,29 @@ function gerarTextoSequenciaTS() {
   const grupos = tsData.grupos.filter(g => g.loja1 && g.loja2);
   if (!grupos.length) return '';
   const col = (str, w) => String(str||'—').padEnd(w).slice(0, w);
+  const maxEntT = maxEntregasTS(grupos);
   let txt = `\n${'═'.repeat(62)}\n`;
   txt += `  SEQUÊNCIA DE ENTREGA POR LOJAS\n`;
   txt += `${'═'.repeat(62)}\n`;
-  txt += `  ${col('1ª ENTREGA',28)}  ${'2ª ENTREGA'}\n`;
-  txt += `  ${col('SEQ',5)} ${col('LOJA',20)}   ${col('SEQ',5)} ${col('LOJA',20)}\n`;
-  txt += `  ${'─'.repeat(56)}\n`;
+  let hdrEnt = `  ${col('1ª ENTREGA',28)}  ${col('2ª ENTREGA',28)}`;
+  let hdrSeq = `  ${col('SEQ',5)} ${col('LOJA',20)}   ${col('SEQ',5)} ${col('LOJA',20)}`;
+  for (let n = 3; n <= maxEntT; n++) { hdrEnt += `  ${col(n+'ª ENTREGA',28)}`; hdrSeq += `   ${col('SEQ',5)} ${col('LOJA',20)}`; }
+  txt += hdrEnt.trimEnd() + `\n`;
+  txt += hdrSeq + `\n`;
+  txt += `  ${'─'.repeat(56 + (maxEntT - 2) * 30)}\n`;
   grupos.forEach(g => {
     const seq1 = col(obterSeqPorLoja(g.loja1), 5);
     const loja1 = col(g.loja1, 20);
     const seq2 = g.loja2 ? col(obterSeqPorLoja(g.loja2), 5) : col('—', 5);
     const loja2 = col(g.loja2 || '—', 20);
-    txt += `  ${seq1} ${loja1}   ${seq2} ${loja2}\n`;
+    let linhaT = `  ${seq1} ${loja1}   ${seq2} ${loja2}`;
+    for (let n = 3; n <= maxEntT; n++) {
+      const lx = (g.extras || [])[n - 3];
+      linhaT += `   ${col(lx ? obterSeqPorLoja(lx) : '', 5)} ${col(lx || '', 20)}`;
+    }
+    txt += linhaT + `\n`;
   });
-  txt += `  ${'─'.repeat(56)}\n`;
+  txt += `  ${'─'.repeat(56 + (maxEntT - 2) * 30)}\n`;
   return txt;
 }
 
@@ -4084,6 +4153,8 @@ async function gerarExcelConferentes() {
   allRows.sort((a, b) => parseFloat(a['SEQ.']||0) - parseFloat(b['SEQ.']||0));
   const grupos = tsData.grupos.filter(g => g.loja1 && g.loja2);
   const totalRows = Math.max(allRows.length, grupos.length);
+  const maxEntX = maxEntregasTS(grupos);      // 2 = layout padrão; 3+ = cria colunas extras (3ª, 4ª entrega...)
+  const nExtraX = maxEntX - 2;
 
   // A doca de cada carga fica em r._doca (não em r['DOCA'] — essa era a causa
   // da coluna F sair em branco). Formatamos junto com a onda, ex: "164 (1° onda)".
@@ -4103,11 +4174,13 @@ async function gerarExcelConferentes() {
   const bdr  = { top:thin(), bottom:thin(), left:thin(), right:thin() };
   const bdrG = { top:thin('70AD47'), bottom:thin('70AD47'), left:thin('70AD47'), right:thin('70AD47') };
   const bdrB = { top:thin('4472C4'), bottom:thin('4472C4'), left:thin('4472C4'), right:thin('4472C4') };
+  const bdrO = { top:thin('ED7D31'), bottom:thin('ED7D31'), left:thin('ED7D31'), right:thin('ED7D31') };
 
   ws.columns = [
     {width:6},{width:14},{width:24},{width:14},{width:10},{width:22},{width:8},
     {width:2},{width:6},{width:16},{width:6},{width:16}
   ];
+  for (let n = 0; n < nExtraX; n++) { ws.getColumn(13 + n*2).width = 6; ws.getColumn(14 + n*2).width = 16; }
 
   // ── Cabeçalho ──
   const hdrConf = ['SEQ.','LOJA','PRÉ-ROMANEIO','LACRE - BAÚ','VOLUMES','DOCA','CUB'];
@@ -4123,6 +4196,13 @@ async function gerarExcelConferentes() {
     cell.value = h; cell.font = {bold:true,name:'Arial',size:10}; cell.fill = grayFill;
     cell.alignment = {horizontal:'center',vertical:'middle'}; cell.border = i<2?bdrG:bdrB;
   });
+  for (let n = 0; n < nExtraX; n++) {
+    ['SEQ',`${n+3}ª ENTREGA`].forEach((h,k) => {
+      const cell = headerRow.getCell(13 + n*2 + k);
+      cell.value = h; cell.font = {bold:true,name:'Arial',size:10}; cell.fill = grayFill;
+      cell.alignment = {horizontal:'center',vertical:'middle'}; cell.border = bdrO;
+    });
+  }
   headerRow.height = 18;
 
   // ── Linhas de dados ──
@@ -4173,6 +4253,19 @@ async function gerarExcelConferentes() {
       const c12 = row.getCell(12);
       c12.value = l2; c12.font = {bold:true,name:'Arial',size:10};
       c12.fill = fill; c12.alignment = {horizontal:'left',vertical:'middle'}; c12.border = bdrB;
+
+      // 3ª (4ª...) entrega do mesmo motorista — novas colunas ao lado, mesmo padrão visual
+      for (let n = 0; n < nExtraX; n++) {
+        const lx = String((g.extras||[])[n]||'').trim();
+        if (!lx) continue; // rota sem essa entrega: deixa em branco, sem bordas
+        const sx = obterSeqPorLoja(lx);
+        const cs = row.getCell(13 + n*2);
+        cs.value = sx?parseFloat(sx):''; cs.font = {bold:true,name:'Arial',size:10,color:{argb:'FFC55A11'}};
+        cs.fill = fill; cs.alignment = {horizontal:'center',vertical:'middle'}; cs.border = bdrO;
+        const cl = row.getCell(14 + n*2);
+        cl.value = lx; cl.font = {bold:true,name:'Arial',size:10};
+        cl.fill = fill; cl.alignment = {horizontal:'left',vertical:'middle'}; cl.border = bdrO;
+      }
     } else {
       // Sem grupo nesta linha — não desenha bordas nem preenche o quadro menor além do último registro
       for (let ci=8; ci<12; ci++) { row.getCell(ci+1).fill = whiteFill; }
