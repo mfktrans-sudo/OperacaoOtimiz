@@ -312,6 +312,13 @@ tr.erro-row td { background: rgba(255,61,90,.06) !important; }
 @media (max-width:1500px){.brand .logo-img{height:80px}.hdr-left{gap:10px}.hdr-titles h1{max-width:250px}.hdr-date{display:none}#autosaveTxt{max-width:120px}}
 @media (max-width:1040px){.topbar{display:flex;flex-wrap:wrap;justify-content:center;height:auto;padding:8px 0;gap:8px}.hdr-photo,.hdr-vline{display:none}}
 @media (prefers-reduced-motion:reduce){.brand .logo-img,.hdr-titles h1 span,.farol,.sol,.hdr-sweep{animation:none}.hdr-sweep{display:none}}
+/* ajuste: logo à esquerda, foto maior, informações à direita */
+.topbar{grid-template-columns:auto minmax(0,1fr) auto;height:150px}
+.hdr-left{justify-content:flex-start;padding-left:10px}
+.topbar .top-actions{justify-self:end}
+.hdr-photo{height:147px;align-items:flex-end}
+.hdr-scene{--w:clamp(866px,42vw,1060px);flex-basis:var(--w);width:var(--w);height:auto;aspect-ratio:760/129;flex-shrink:0}
+@media (max-width:1040px){.topbar{height:auto}.topbar .top-actions{justify-self:center}.hdr-left{justify-content:center}}
 </style>
 </head>
 <body>
