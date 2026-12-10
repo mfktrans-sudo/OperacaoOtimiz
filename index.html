@@ -2718,6 +2718,8 @@ function processTSFile(file) {
           [lojaUnicaA, lojaUnicaB].forEach(lojaUnica => {
             if (!lojaUnica) return;
             const lojaUp = lojaUnica.toUpperCase();
+            // loja que já está numa rota (1ª/2ª/3ª entrega) não vira rota própria: evita duplicar e virar "3ª entrega"
+            if (grupos.some(g => entregasDoGrupo(g).some(l => l && String(l).trim().toUpperCase() === lojaUp))) return;
             const motInfo = motorMap[lojaUp] || {};
             grupos.push({
               truck: grupos.length + 1,
